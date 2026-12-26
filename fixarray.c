@@ -41,31 +41,54 @@ fix16_t fa16_dot(const fix16_t *a, uint_fast8_t a_stride,
                  const fix16_t *b, uint_fast8_t b_stride,
                  uint_fast8_t n)
 {
-    int64_t sum = 0;
-    
-    while (n--)
+    int64_t sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
+
+    if (a_stride == 1 && b_stride == 1)
     {
-        if (*a != 0 && *b != 0)
+        uint_fast8_t i = 0;
+        for (; i + 4 <= n; i += 4)
         {
-            sum += (int64_t)(*a) * (*b);
+            sum0 += (int64_t)a[i]     * b[i];
+            sum1 += (int64_t)a[i + 1] * b[i + 1];
+            sum2 += (int64_t)a[i + 2] * b[i + 2];
+            sum3 += (int64_t)a[i + 3] * b[i + 3];
         }
-        
-        // Go to next item
-        a += a_stride;
-        b += b_stride;
+        for (; i < n; i++)
+        {
+            sum0 += (int64_t)a[i] * b[i];
+        }
     }
+    else
+    {
+        while (n >= 4)
+        {
+            sum0 += (int64_t)(*a) * (*b);
+            a += a_stride; b += b_stride;
+            sum1 += (int64_t)(*a) * (*b);
+            a += a_stride; b += b_stride;
+            sum2 += (int64_t)(*a) * (*b);
+            a += a_stride; b += b_stride;
+            sum3 += (int64_t)(*a) * (*b);
+            a += a_stride; b += b_stride;
+            n -= 4;
+        }
+        while (n--)
+        {
+            sum0 += (int64_t)(*a) * (*b);
+            a += a_stride;
+            b += b_stride;
+        }
+    }
+
+    int64_t sum = (sum0 + sum1) + (sum2 + sum3);
     
     // The upper 17 bits should all be the same (the sign).
-    uint32_t upper = sum >> 47;
-    if (sum < 0)
-    {
-        upper = ~upper;
-        
-        #ifndef FIXMATH_NO_ROUNDING
-        // This adjustment is required in order to round -1/2 correctly
-        sum--;
-        #endif
-    }
+    int64_t sign_mask = sum >> 63;
+    uint32_t upper = (uint32_t)(sum >> 47) ^ (uint32_t)sign_mask;
+    #ifndef FIXMATH_NO_ROUNDING
+    // This adjustment is required in order to round -1/2 correctly
+    sum += sign_mask;
+    #endif
     
     #ifndef FIXMATH_NO_OVERFLOW
     if (upper)
@@ -120,17 +143,51 @@ static fix16_t scale_value(fix16_t value, int_fast8_t scale)
 // Calculates the norm of a vector
 fix16_t fa16_norm(const fix16_t *a, uint_fast8_t a_stride, uint_fast8_t n)
 {
-    int64_t sum = 0;
-    
-    while (n--)
+    int64_t sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
+
+    if (a_stride == 1)
     {
-        if (*a != 0)
+        uint_fast8_t i = 0;
+        for (; i + 4 <= n; i += 4)
         {
-            sum += (int64_t)(*a) * (*a);
+            int64_t v0 = a[i];
+            int64_t v1 = a[i + 1];
+            int64_t v2 = a[i + 2];
+            int64_t v3 = a[i + 3];
+            sum0 += v0 * v0;
+            sum1 += v1 * v1;
+            sum2 += v2 * v2;
+            sum3 += v3 * v3;
         }
-        
-        a += a_stride;
+        for (; i < n; i++)
+        {
+            int64_t v0 = a[i];
+            sum0 += v0 * v0;
+        }
     }
+    else
+    {
+        while (n >= 4)
+        {
+            int64_t v0 = *a; a += a_stride;
+            int64_t v1 = *a; a += a_stride;
+            int64_t v2 = *a; a += a_stride;
+            int64_t v3 = *a; a += a_stride;
+            sum0 += v0 * v0;
+            sum1 += v1 * v1;
+            sum2 += v2 * v2;
+            sum3 += v3 * v3;
+            n -= 4;
+        }
+        while (n--)
+        {
+            int64_t v0 = *a;
+            sum0 += v0 * v0;
+            a += a_stride;
+        }
+    }
+
+    int64_t sum = (sum0 + sum1) + (sum2 + sum3);
     
     int_fast8_t scale = 0;
     uint32_t highpart = (uint32_t)(sum >> 32);

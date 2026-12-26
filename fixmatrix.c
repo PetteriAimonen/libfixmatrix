@@ -36,6 +36,31 @@ void mf16_fill_diagonal(mf16 *dest, fix16_t value)
  * Operations between 2 matrices *
  *********************************/
 
+#ifndef FIXMATH_NO_64BIT
+static fix16_t mf16_finalize_acc64(int64_t sum)
+{
+    int64_t sign_mask = sum >> 63;
+    uint32_t upper = (uint32_t)(sum >> 47) ^ (uint32_t)sign_mask;
+
+    #ifndef FIXMATH_NO_ROUNDING
+    sum += sign_mask;
+    #endif
+
+    #ifndef FIXMATH_NO_OVERFLOW
+    if (upper)
+        return fix16_overflow;
+    #endif
+
+    fix16_t result = sum >> 16;
+
+    #ifndef FIXMATH_NO_ROUNDING
+    result += (sum & 0x8000) >> 15;
+    #endif
+
+    return result;
+}
+#endif
+
 void mf16_mul(mf16 *dest, const mf16 *a, const mf16 *b)
 {
     int row, column;
@@ -52,6 +77,37 @@ void mf16_mul(mf16 *dest, const mf16 *a, const mf16 *b)
     dest->rows = a->rows;
     dest->columns = b->columns;
     
+#ifndef FIXMATH_NO_64BIT
+    {
+        int k;
+        int rows = dest->rows;
+        int cols = dest->columns;
+        int inner = a->columns;
+
+        for (row = 0; row < rows; row++)
+        {
+            int64_t row_sum[FIXMATRIX_MAX_SIZE];
+            for (column = 0; column < cols; column++)
+                row_sum[column] = 0;
+
+            for (k = 0; k < inner; k++)
+            {
+                int64_t aik = a->data[row][k];
+                const fix16_t *bk = b->data[k];
+                for (column = 0; column < cols; column++)
+                    row_sum[column] += aik * (int64_t)bk[column];
+            }
+
+            for (column = 0; column < cols; column++)
+            {
+                fix16_t res = mf16_finalize_acc64(row_sum[column]);
+                dest->data[row][column] = res;
+                if (res == fix16_overflow)
+                    dest->errors |= FIXMATRIX_OVERFLOW;
+            }
+        }
+    }
+#else
     for (row = 0; row < dest->rows; row++)
     {
         for (column = 0; column < dest->columns; column++)
@@ -65,6 +121,7 @@ void mf16_mul(mf16 *dest, const mf16 *a, const mf16 *b)
                 dest->errors |= FIXMATRIX_OVERFLOW;
         }
     }
+#endif
 }
 
 // Multiply transpose of at with b
@@ -84,6 +141,37 @@ void mf16_mul_at(mf16 *dest, const mf16 *at, const mf16 *b)
     dest->rows = at->columns;
     dest->columns = b->columns;
     
+#ifndef FIXMATH_NO_64BIT
+    {
+        int k;
+        int rows = dest->rows;
+        int cols = dest->columns;
+        int inner = at->rows;
+
+        for (row = 0; row < rows; row++)
+        {
+            int64_t row_sum[FIXMATRIX_MAX_SIZE];
+            for (column = 0; column < cols; column++)
+                row_sum[column] = 0;
+
+            for (k = 0; k < inner; k++)
+            {
+                int64_t atk = at->data[k][row];
+                const fix16_t *bk = b->data[k];
+                for (column = 0; column < cols; column++)
+                    row_sum[column] += atk * (int64_t)bk[column];
+            }
+
+            for (column = 0; column < cols; column++)
+            {
+                fix16_t res = mf16_finalize_acc64(row_sum[column]);
+                dest->data[row][column] = res;
+                if (res == fix16_overflow)
+                    dest->errors |= FIXMATRIX_OVERFLOW;
+            }
+        }
+    }
+#else
     for (row = 0; row < dest->rows; row++)
     {
         for (column = 0; column < dest->columns; column++)
@@ -97,6 +185,7 @@ void mf16_mul_at(mf16 *dest, const mf16 *at, const mf16 *b)
                 dest->errors |= FIXMATRIX_OVERFLOW;
         }
     }
+#endif
 }
 
 void mf16_mul_bt(mf16 *dest, const mf16 *a, const mf16 *bt)
@@ -115,6 +204,38 @@ void mf16_mul_bt(mf16 *dest, const mf16 *a, const mf16 *bt)
     dest->rows = a->rows;
     dest->columns = bt->rows;
     
+#ifndef FIXMATH_NO_64BIT
+    {
+        int k;
+        int rows = dest->rows;
+        int cols = dest->columns;
+        int inner = a->columns;
+
+        for (row = 0; row < rows; row++)
+        {
+            const fix16_t *ar = a->data[row];
+            for (column = 0; column < cols; column++)
+            {
+                const fix16_t *bc = bt->data[column];
+                int64_t sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
+                for (k = 0; k + 4 <= inner; k += 4)
+                {
+                    sum0 += (int64_t)ar[k]     * bc[k];
+                    sum1 += (int64_t)ar[k + 1] * bc[k + 1];
+                    sum2 += (int64_t)ar[k + 2] * bc[k + 2];
+                    sum3 += (int64_t)ar[k + 3] * bc[k + 3];
+                }
+                for (; k < inner; k++)
+                    sum0 += (int64_t)ar[k] * bc[k];
+
+                fix16_t res = mf16_finalize_acc64((sum0 + sum1) + (sum2 + sum3));
+                dest->data[row][column] = res;
+                if (res == fix16_overflow)
+                    dest->errors |= FIXMATRIX_OVERFLOW;
+            }
+        }
+    }
+#else
     for (row = 0; row < dest->rows; row++)
     {
         for (column = 0; column < dest->columns; column++)
@@ -128,6 +249,7 @@ void mf16_mul_bt(mf16 *dest, const mf16 *a, const mf16 *bt)
                 dest->errors |= FIXMATRIX_OVERFLOW;
         }
     }
+#endif
 }
 
 static void mf16_addsub(mf16 *dest, const mf16 *a, const mf16 *b, uint8_t add)
